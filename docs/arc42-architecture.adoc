@@ -1,0 +1,277 @@
+= Sistema de Inventario EOQ para Restaurante - Documentación ARC42
+:toc: left
+:toclevels: 3
+:doctype: book
+:lang: es
+:revnumber: 1.0
+:revdate: 2025-11-23
+
+== 1. Introducción y objetivos
+
+Este documento describe la arquitectura del *Sistema de Inventario EOQ para Restaurante*, una aplicación de escritorio escrita en C++/Qt con base de datos MySQL. La documentación sigue el marco metodológico **ARC42** y está escrita en **AsciiDoc**.
+
+=== 1.1 Objetivo principal
+
+Proporcionar una visión clara y estructurada de la solución para:
+
+- Comprender la organización técnica del sistema.
+- Facilitar el mantenimiento y la evolución (por ejemplo, nuevas políticas de inventario).
+- Servir de apoyo para documentación académica/trabajos universitarios.
+
+=== 1.2 Stakeholders
+
+- *Usuario final*: administrador del restaurante y responsable de inventario.
+- *Desarrollador/Mantenedor*: personas que amplíen o mantengan el código C++/Qt y el esquema MySQL.
+- *Docente / Evaluador*: interesados en la calidad del diseño, normalización y aplicación del modelo EOQ.
+
+
+== 2. Requisitos y restricciones
+
+=== 2.1 Requisitos funcionales clave
+
+- Autenticación de usuarios mediante login y roles.
+- Gestión de *productos* (catálogo de inventario): categorías, unidades, parámetros de costos, nivel de servicio, lead time.
+- Registro de *historial de ventas* para cada producto.
+- Cálculo y consulta de *políticas de inventario EOQ probabilístico* (Q, R, SS, etc.).
+- Persistencia en base de datos MySQL normalizada, con procedimientos almacenados, funciones y triggers.
+
+=== 2.2 Requisitos no funcionales
+
+- *Usabilidad*: interfaz de escritorio clara y coherente (tema oscuro, formularios limpios, tablas legibles).
+- *Mantenibilidad*: separación entre UI (Qt), lógica de acceso a datos (Qt SQL, ODBC) y lógica de negocio en la BD.
+- *Fiabilidad*: uso de procedimientos almacenados y triggers para mantener consistencia de datos.
+- *Portabilidad*: ejecutable de escritorio en Windows con Qt 6 (Widgets + Sql), base de datos MySQL accesible vía ODBC.
+
+=== 2.3 Restricciones técnicas
+
+- Lenguaje: C++17.
+- Framework UI: Qt 6 (Widgets, Sql).
+- Motor de BD: MySQL (por ejemplo, XAMPP/MySQL).
+- Acceso a BD desde Qt: controlador **QODBC** mediante DSN `inventory_eoq_dsn`.
+- Esquema de BD normalizado con procedimientos y triggers definidos en `schema.sql`.
+
+
+== 3. Contexto y alcance
+
+=== 3.1 Contexto de negocio
+
+El sistema apoya la gestión de inventario de un restaurante, permitiendo:
+
+- Registrar productos con sus parámetros relevantes para el modelo EOQ probabilístico.
+- Capturar demanda a través del historial de ventas.
+- Calcular políticas de inventario (cantidad económica de pedido, punto de reorden, stock de seguridad) para minimizar costos y mantener un nivel de servicio objetivo.
+
+=== 3.2 Contexto técnico
+
+*Actores externos principales*:
+
+- **Usuario** (administrador/operador): interactúa mediante la interfaz de escritorio Qt.
+- **MySQL**: servidor de base de datos donde se encuentran:
+  - Tablas de usuarios, roles y auditoría.
+  - Tablas de catálogo (productos, categorías, unidades).
+  - Tablas operativas (historial de ventas, inventario, políticas).
+  - Procedimientos almacenados (`sp_login`, `sp_create_user`, `sp_recalculate_inventory_policies`, etc.).
+  - Triggers para mantener integridad y actualizar inventario.
+
+La aplicación se conecta a MySQL a través de un DSN ODBC configurado en el sistema operativo.
+
+
+== 4. Estrategia de solución
+
+=== 4.1 Principios
+
+- Separar la *presentación* (Qt Widgets) del *acceso a datos* (Qt SQL) y de la *lógica de negocio central* (procedimientos, funciones y triggers en MySQL).
+- Usar un esquema de BD normalizado para facilitar consultas y evitar redundancias.
+- Aprovechar el modelo EOQ probabilístico y funciones matemáticas directamente en procedimientos almacenados.
+
+=== 4.2 Mecanismos clave
+
+- **Autenticación**: procedimiento `sp_login` valida credenciales (
+  usuario/contraseña) usando funciones de hash de contraseña en la BD.
+- **Gestión de datos maestros**: diálogos Qt (`ProductsDialog`, etc.) utilizan
+  `QSqlRelationalTableModel` para mostrar relaciones (productos-categorías-unidades).
+- **Cálculo de políticas**: `PoliciesDialog` llama al procedimiento
+  `sp_recalculate_inventory_policies`, que:
+  - Analiza el historial de ventas en una ventana de días configurable.
+  - Calcula medias y desviaciones.
+  - Aplica el modelo EOQ/Q,R para actualizar la tabla de políticas de inventario.
+
+
+== 5. Vista de bloques de construcción (Building Block View)
+
+=== 5.1 Estructura de alto nivel
+
+- **Capa de interfaz (UI)**
+  - `LoginWindow`: formulario de autenticación tipo tarjeta moderna.
+  - `MainWindow`: ventana principal con menú y *dashboard* de accesos rápidos.
+  - `ProductsDialog`: gestión de productos (catálogo EOQ).
+  - `SalesHistoryDialog`: gestión del historial de ventas.
+  - `PoliciesDialog`: visualización y recálculo de políticas de inventario.
+
+- **Capa de infraestructura (cliente)**
+  - `Database` (clase estática):
+    - Abre y mantiene la conexión ODBC (`QSqlDatabase`) con nombre de conexión fijo.
+    - Proporciona `Database::connection()` para que los diálogos y ventanas usen la misma conexión.
+
+- **Capa de persistencia (servidor MySQL)**
+  - Tablas:
+    - Usuarios, roles, auditoría.
+    - Productos, categorías, unidades.
+    - Historial de ventas, inventario, políticas de inventario.
+  - Procedimientos almacenados:
+    - `sp_create_user`, `sp_login`.
+    - `sp_recalculate_inventory_policies` (cálculo EOQ/Q,R basado en demanda histórica).
+  - Triggers para mantener inventario y auditoría.
+
+=== 5.2 Componentes principales del cliente
+
+- *LoginWindow*
+  - Muestra campos de usuario/contraseña y etiqueta de estado.
+  - Llama a `sp_login` mediante `QSqlQuery` y actúa según los resultados.
+
+- *MainWindow*
+  - Configura menús (`Archivo`, `Inventario`).
+  - Muestra un dashboard central con tarjetas para `Productos`, `Historial de ventas` y `Políticas EOQ`.
+
+- *ProductsDialog*
+  - Utiliza `QSqlRelationalTableModel` sobre la tabla `products`.
+  - Muestra relaciones con `categories` y `units`.
+  - Permite alta, baja y modificación de productos.
+
+- *SalesHistoryDialog*
+  - Utiliza `QSqlRelationalTableModel` sobre `sales_history`.
+  - Relaciona ventas con productos.
+  - Establece fecha de venta por defecto y permite CRUD.
+
+- *PoliciesDialog*
+  - Usa `QSqlRelationalTableModel` sobre `inventory_policies`.
+  - Vista solo lectura de Q, R, SS, etc.
+  - Dispone de botón para recalcular políticas en función de una ventana de días.
+
+
+== 6. Vista de comportamiento (Runtime View)
+
+=== 6.1 Flujo típico de inicio de sesión
+
+. Usuario ejecuta la aplicación.
+. `main()` crea `QApplication` y configura tema y fuente.
+. Se inicializa la conexión ODBC con MySQL usando `Database::init()` y el DSN.
+. Se muestra `LoginWindow`.
+. El usuario introduce usuario y contraseña.
+. `LoginWindow` llama a `sp_login`:
+  .. Si las credenciales son válidas, obtiene `user_id` y `role_name` y cierra el diálogo con `accept()`.
+  .. Si no, muestra un mensaje de error en la etiqueta de estado.
+. `MainWindow` se construye con `userId` y `roleName` y se muestra.
+
+=== 6.2 Flujo de gestión de productos
+
+. Desde `MainWindow`, el usuario selecciona *Inventario → Productos* o la tarjeta de *Productos*.
+. Se abre `ProductsDialog`.
+. `ProductsDialog` carga productos con sus relaciones (categorías, unidades) mediante `QSqlRelationalTableModel`.
+. El usuario puede insertar/editar/eliminar filas.
+. Al pulsar *Guardar cambios*, se llama a `submitAll()`:
+  .. Si hay errores de BD, se muestra un mensaje y se revierte.
+  .. Si se guarda correctamente, se recarga el modelo para mostrar datos actualizados.
+
+=== 6.3 Flujo de recálculo de políticas EOQ
+
+. Desde `MainWindow`, el usuario abre *Políticas EOQ*.
+. `PoliciesDialog` muestra las políticas actuales.
+. El usuario selecciona una ventana de días y pulsa *Recalcular políticas*.
+. `PoliciesDialog` llama al procedimiento `sp_recalculate_inventory_policies` con dicho número de días.
+. El procedimiento en MySQL recalcula los campos (demanda media, desviación, EOQ, stock de seguridad, punto de reorden, etc.) y actualiza la tabla.
+. El diálogo refresca el modelo y muestra las nuevas políticas.
+
+
+== 7. Vista de despliegue
+
+=== 7.1 Entorno de ejecución
+
+- *Cliente (Windows)*
+  - Ejecutable Qt (C++/Qt 6 Widgets + Sql).
+  - Driver ODBC para MySQL instalado.
+  - DSN del sistema: `inventory_eoq_dsn` configurado para apuntar al servidor MySQL.
+
+- *Servidor de base de datos*
+  - MySQL (por ejemplo, XAMPP/MySQL) ejecutándose en la misma máquina (localhost).
+  - Esquema `inventory_eoq_db` creado a partir de `schema.sql`.
+
+=== 7.2 Comunicación
+
+- Protocolo: TCP/IP (MySQL) encapsulado detrás del DSN ODBC.
+- Cliente Qt usa `QODBC` → DSN → MySQL.
+
+
+== 8. Conceptos transversales (Cross-cutting Concepts)
+
+=== 8.1 Seguridad y autenticación
+
+- Autenticación basada en usuarios y roles en BD.
+- Contraseñas almacenadas usando funciones de hash definidas en la BD.
+- Procedimientos almacenados controlan acceso a datos sensibles.
+
+=== 8.2 Gestión de errores
+
+- En el cliente Qt:
+  - Errores de conexión y de consultas se muestran mediante `QMessageBox` o etiquetas de estado en la UI.
+- En MySQL:
+  - Se controlan errores mediante manejo de condiciones en procedimientos donde aplica.
+
+=== 8.3 Modelo matemático EOQ probabilístico
+
+- La lógica de cálculo de EOQ y parámetros Q, R, SS se implementa en `sp_recalculate_inventory_policies`.
+- La aplicación cliente delega en la BD el cálculo, limitándose a mostrar resultados.
+
+
+== 9. Decisiones de diseño (Architecture Decisions)
+
+=== 9.1 Uso de Qt Widgets en lugar de QML
+
+- **Decisión**: interfaz basada en Qt Widgets clásicos.
+- **Motivo**: simplicidad para un proyecto de escritorio académico y buenas capacidades de integración con Qt SQL.
+
+=== 9.2 Lógica de negocio en la base de datos
+
+- **Decisión**: cálculos EOQ y lógica de inventario en procedimientos y triggers de MySQL.
+- **Motivo**: centralizar reglas de negocio, reutilizar cálculos desde otros clientes, asegurar consistencia.
+
+=== 9.3 Conexión a MySQL vía ODBC (QODBC)
+
+- **Decisión**: usar DSN ODBC en lugar del driver nativo `QMYSQL`.
+- **Motivo**: simplificar la configuración de drivers en Windows y evitar problemas de despliegue de plugins Qt.
+
+
+== 10. Requisitos de calidad
+
+=== 10.1 Usabilidad
+
+- Formularios de login y diálogos con diseño tipo *tarjeta*.
+- Tablas con filas alternadas, cabeceras descriptivas y columnas autoajustadas.
+- Dashboard principal con accesos rápidos a las funciones clave.
+
+=== 10.2 Mantenibilidad
+
+- Código organizado en clases por responsabilidad (`LoginWindow`, `MainWindow`, diálogos y `Database`).
+- Esquema de BD centralizado en `schema.sql`.
+- Documentación AsciiDoc siguiendo ARC42 para apoyar futuros cambios.
+
+=== 10.3 Fiabilidad
+
+- Uso de procedimientos almacenados y triggers para mantener coherencia entre ventas, inventario y políticas.
+- Manejo básico de errores en el cliente con mensajes claros al usuario.
+
+
+== 11. Riesgos y deuda técnica
+
+- Posible dependencia de la configuración ODBC local (DSN incorrecto o ausente).
+- Ausencia de tests automatizados formales (unitarios/integración) por ser un proyecto principalmente académico.
+- La UI podría requerir ajustes adicionales si se cambia a monitores con DPI altos.
+
+
+== 12. Glosario
+
+- *EOQ*: Economic Order Quantity (Cantidad Económica de Pedido).
+- *Q,R*: Política de inventario donde *Q* es la cantidad fija de pedido y *R* el punto de reorden.
+- *Stock de seguridad (SS)*: cantidad adicional para protegerse ante variabilidad en demanda/lead time.
+- *Lead time*: tiempo entre la realización del pedido y la recepción en el almacén.
+- *Nivel de servicio*: probabilidad objetivo de no ruptura de stock durante el lead time.
